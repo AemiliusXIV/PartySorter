@@ -3,7 +3,7 @@
   "Name": "Party Sorter",
   "InternalName": "PartySorter",
   "Punchline": "Drag party members to reorder your party list.",
-  "Description": "Hold Ctrl (configurable) and drag a party member onto another to reorder. Saves each group's preferred order and automatically restores it when the same members meet again — perfect for statics that want a consistent layout every pull. Supports per-group auto-apply modes, locking saved orders against accidental overwrites, and per-duty separate orders. Commands: /psorter (open settings), /psorter save (save current order to chat).",
+  "Description": "Hold Ctrl (configurable) and drag a party member onto another to reorder. Saves each group's preferred order and automatically restores it when the same members meet again, ideal for statics that want a consistent layout every pull. Supports per-group auto-apply modes, locking saved orders against accidental overwrites, and per-duty separate orders. Commands: /psorter (open settings), /psorter save (save current order to chat).",
   "ApplicableVersion": "any",
   "Tags": [
     "party",
@@ -22,5 +22,5 @@
   "CanUnloadAsync": true,
   "LoadPriority": 0,
   "AcceptsFeedback": true,
-  "Changelog": "Removed 'only reapply inside duties' toggle — auto-reapply now works seamlessly across the cross-world to in-instance transition. Enabling 'separate order per duty' no longer orphans existing saves; the base order is used as a fallback until a duty-specific one is saved. Minor settings and command text cleanup."
+  "Changelog": "Maintenance release; no player-facing changes."
 }
