@@ -133,7 +133,7 @@ public class Configuration : IPluginConfiguration
 
     // --- Instance enter ---
     /// <summary>
-    /// When true, opens the PartyDragSort config window automatically on duty enter.
+    /// When true, opens the PartySorter config window automatically on duty enter.
     /// Useful for quickly checking or adjusting the saved group before pulls.
     /// </summary>
     public bool OpenConfigOnInstanceEnter { get; set; } = false;

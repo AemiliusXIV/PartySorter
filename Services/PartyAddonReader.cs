@@ -165,7 +165,7 @@ public sealed class PartyAddonReader : IDisposable
             if (unmatched.Count > 0)
             {
                 Plugin.Log.Debug(
-                    "PartyDragSort: {0} addon found {1} visible slot(s) but only {2} matched IPartyList. " +
+                    "PartySorter: {0} addon found {1} visible slot(s) but only {2} matched IPartyList. " +
                     "Unmatched addon names: [{3}]. IPartyList names: [{4}].",
                     addonName,
                     unmatched.Count + slots.Count,
@@ -340,7 +340,7 @@ public sealed class PartyAddonReader : IDisposable
 
     /// <summary>
     /// Diagnostic: probes the _PartyList addon directly and reports per-slot what it
-    /// finds. Used by /pdragsort debug to figure out why TrySnapshot is failing.
+    /// finds. Used by /psorter debug to figure out why TrySnapshot is failing.
     /// </summary>
     public unsafe string ProbePartyList()
     {

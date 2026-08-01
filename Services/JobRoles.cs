@@ -3,7 +3,7 @@ namespace PartySorter.Services;
 /// <summary>
 /// Maps FFXIV ClassJob row IDs to broad combat roles.
 /// Shared between <see cref="PartySortController"/> (role-based matching) and
-/// <see cref="PartyDragSort.Windows.SavedGroupsWindow"/> (role badge display).
+/// <see cref="PartySorter.Windows.SavedGroupsWindow"/> (role badge display).
 /// </summary>
 internal static class JobRoles
 {

@@ -38,17 +38,21 @@ namespace PartySorter.Services;
 public sealed class PartyReorderer : IDisposable
 {
     private const double PostDispatchCooldownSec = 0.5;
-    private DateTime cooldownUntilUtc = DateTime.MinValue;
-    private bool lastAttemptFailed = false;
 
-    public bool CanDispatch => DateTime.UtcNow >= cooldownUntilUtc && !lastAttemptFailed;
+    // Back-off after an exception. A cooldown rather than a latched flag: one bad
+    // ChangeOrder call (e.g. mid-transition addon state) should not disable
+    // reordering for the rest of the session.
+    private const double FailureCooldownSec = 5.0;
+
+    private DateTime cooldownUntilUtc = DateTime.MinValue;
+
+    public bool CanDispatch => DateTime.UtcNow >= cooldownUntilUtc;
 
     public void DispatchMovesToTarget(List<ulong> current, List<ulong> target)
     {
         if (!CanDispatch) return;
         if (current.Count != target.Count) return;
 
-        lastAttemptFailed = false;
         try
         {
             var moves = ComputeSwapsToTransform(current, target);
@@ -72,7 +76,7 @@ public sealed class PartyReorderer : IDisposable
         catch (Exception ex)
         {
             Plugin.Log.Error(ex, "PartyReorderer.DispatchMovesToTarget failed");
-            lastAttemptFailed = true;
+            cooldownUntilUtc = DateTime.UtcNow.AddSeconds(FailureCooldownSec);
         }
     }
 

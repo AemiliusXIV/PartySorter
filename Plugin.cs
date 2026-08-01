@@ -280,7 +280,7 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>
     /// Saves the current live party order and reports the result to chat.
-    /// Used by the /pdragsort save command so players can save without opening a window.
+    /// Used by the /psorter save command so players can save without opening a window.
     /// </summary>
     private void RunSaveCommand()
     {
