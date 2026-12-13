@@ -1,6 +1,6 @@
 # Party Sorter
 
-A plugin for FFXIV that lets you reorder your party list by dragging party members in the in-game UI — no need to open Character Configuration.
+A plugin for FFXIV that lets you reorder your party list by dragging party members in the in-game UI, without opening Character Configuration.
 
 ## Installation
 
@@ -15,8 +15,9 @@ Party Sorter is part of the [AemiliusXIV plugin repository](https://github.com/A
 ## How it works
 
 - Hold the modifier key (default **Ctrl**) and drag a party member onto another to reorder.
-- Slot 1 is always locked to your character — the plugin will not allow any swap involving your own position.
-- Each unique group of party members gets its own remembered order. When you meet up with the same people again the saved order is reapplied automatically — perfect for statics that switch between a cross-world party outside of an instance and a regular party inside one.
+- Slot 1 is always locked to your character; the plugin won't swap anyone into or out of your own position.
+- Save a group's order with **Save current order** in the Party Sorter window or `/psorter save`. Dragging doesn't create a save on its own.
+- When the same people group up again, the saved order is put back automatically. That includes a cross-world party turning into a regular party once you're inside an instance.
 
 ## Commands
 
@@ -24,6 +25,8 @@ Party Sorter is part of the [AemiliusXIV plugin repository](https://github.com/A
 |---|---|
 | `/psorter` | Open the Party Sorter window |
 | `/psorter save` | Save the current live party order |
+
+If the plugin doesn't pick up your party somewhere, `/psorter debug` prints what it can see to chat; paste that into an issue.
 
 Settings include: enable/disable toggle, drag modifier key (Ctrl / Shift / Alt), drop behaviour (swap or shift), auto-reapply, per-duty separate orders, and an on-duty-enter window prompt.
 

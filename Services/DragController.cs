@@ -4,7 +4,7 @@ using Dalamud.Bindings.ImGui;
 
 namespace PartySorter.Services;
 
-public sealed class DragController : IDisposable
+public sealed class DragController
 {
     private const string DragPayloadType = "PS_SLOT";
     private const string OverlayWindowId = "##ps_overlay";
@@ -71,7 +71,7 @@ public sealed class DragController : IDisposable
     public void Draw()
     {
         var snapshot    = controller.LastSnapshot;
-        var hasParty    = snapshot is { IsCrossWorld: false } && snapshot.Slots.Count >= 2;
+        var hasParty    = snapshot is { IsCrossWorld: false, HasUnmatchedSlots: false } && snapshot.Slots.Count >= 2;
 
         var wantsInteractive = hasParty && ModifierHeld() && !IsGameTextInputActive();
         var interactive      = prevWantsInteractive && wantsInteractive; // 1-frame delay
@@ -205,6 +205,4 @@ public sealed class DragController : IDisposable
             _                  => io.KeyCtrl,
         };
     }
-
-    public void Dispose() { }
 }

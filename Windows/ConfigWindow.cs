@@ -1,12 +1,11 @@
 using System;
-using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 
 namespace PartySorter.Windows;
 
-public sealed class ConfigWindow : Window, IDisposable
+public sealed class ConfigWindow : Window
 {
     private readonly Plugin plugin;
     private Configuration Config => plugin.Config;
@@ -84,7 +83,7 @@ public sealed class ConfigWindow : Window, IDisposable
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(
-                "When enabled, every drag automatically updates the saved order for this group —\n" +
+                "When enabled, every drag automatically updates the saved order for this group,\n" +
                 "but only if a saved entry already exists AND it is not locked.\n" +
                 "Dragging with an unsaved group does nothing; use \"Save current order\" to\n" +
                 "create the first entry, then future drags will update it automatically.");
@@ -93,7 +92,7 @@ public sealed class ConfigWindow : Window, IDisposable
         if (Config.AutoSaveOnDrag)
             ImGui.TextDisabled("Updates existing entries on drag. Does not create new ones.");
         else
-            ImGui.TextDisabled("Off — use \"Save current order\" or /psorter save.");
+            ImGui.TextDisabled("Off. Use \"Save current order\" or /psorter save.");
         ImGui.Unindent();
 
         // ── Auto-Reapply ────────────────────────────────────────────────────
@@ -108,8 +107,8 @@ public sealed class ConfigWindow : Window, IDisposable
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(
                 "When the same group of party members is detected,\n" +
-                "restore their saved order automatically. Works across\n" +
-                "the cross-world ↔ in-instance transition for statics.");
+                "restore their saved order automatically. This also happens\n" +
+                "when a cross-world party becomes a regular party in an instance.");
 
         if (Config.AutoReapplyEnabled)
         {
@@ -147,7 +146,7 @@ public sealed class ConfigWindow : Window, IDisposable
         if (Config.KeyByInstance)
         {
             ImGui.Indent();
-            ImGui.TextDisabled("Active — each duty gets its own saved order for the same group.");
+            ImGui.TextDisabled("Active: each duty gets its own saved order for the same group.");
             ImGui.Unindent();
         }
 
@@ -179,12 +178,12 @@ public sealed class ConfigWindow : Window, IDisposable
                 ImGui.SetTooltip(
                     "Only opens the window when entering Extreme, Savage, Ultimate,\n" +
                     "or Criterion content. Normal duties are ignored.\n\n" +
-                    "Uses FFXIV's own high-end duty flag — updates automatically\n" +
+                    "Uses FFXIV's own high-end duty flag, so it updates automatically\n" +
                     "when new high-end content is released, no plugin update needed.");
 
             ImGui.TextDisabled(Config.InstanceEnterHighEndOnly
-                ? "Active — high-end duties only (Extreme / Savage / Ultimate / Criterion)."
-                : "Active — all duties.");
+                ? "Active: high-end duties only (Extreme / Savage / Ultimate / Criterion)."
+                : "Active: all duties.");
         }
         else
         {
@@ -201,15 +200,15 @@ public sealed class ConfigWindow : Window, IDisposable
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(
                 "Shows a brief toast when entering a duty:\n" +
-                "• Saved order found — confirms the order will be restored.\n" +
-                "• No saved order — prompts you to drag and set one.");
+                "• Saved order found: confirms the order will be restored.\n" +
+                "• No saved order: reminds you to save one with /psorter save.");
 
         // ── Footer ───────────────────────────────────────────────────────────
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
         ImGui.TextDisabled("Hold the modifier key and drag a party-list card to reorder.");
-        ImGui.TextDisabled("/psorter save  —  saves the current live party order");
+        ImGui.TextDisabled("/psorter save: saves the current live party order");
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -219,7 +218,7 @@ public sealed class ConfigWindow : Window, IDisposable
     private void DrawStatusBar()
     {
         var snap = plugin.SortController.LastSnapshot;
-        var grpKey = plugin.SortController.CurrentGroupKey;
+        var grpKey = plugin.SortController.MatchedGroupKey;
 
         if (snap != null && snap.Slots.Count > 0)
         {
@@ -229,7 +228,7 @@ public sealed class ConfigWindow : Window, IDisposable
             {
                 groupDesc = string.IsNullOrWhiteSpace(grp.Label)
                     ? "order saved"
-                    : $"order saved — \"{grp.Label}\"";
+                    : $"order saved: \"{grp.Label}\"";
             }
             else
             {
@@ -239,6 +238,8 @@ public sealed class ConfigWindow : Window, IDisposable
             ImGui.TextColored(new Vector4(0.4f, 1f, 0.55f, 0.9f), "●");
             ImGui.SameLine(0, 6);
             ImGui.TextUnformatted($"{memberCount} members in party  ·  {groupDesc}");
+            if (snap.HasUnmatchedSlots)
+                ImGui.TextDisabled("Couldn't read every party member's name yet, so sorting is paused.");
         }
         else
         {
@@ -254,6 +255,4 @@ public sealed class ConfigWindow : Window, IDisposable
         ImGui.TextColored(HeaderColor, title);
         ImGui.Spacing();
     }
-
-    public void Dispose() { }
 }

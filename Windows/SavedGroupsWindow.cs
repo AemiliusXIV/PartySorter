@@ -10,7 +10,7 @@ using PartySorter.Services;
 
 namespace PartySorter.Windows;
 
-public sealed class SavedGroupsWindow : Window, IDisposable
+public sealed class SavedGroupsWindow : Window
 {
     private readonly Plugin plugin;
     private Configuration Config => plugin.Config;
@@ -55,6 +55,8 @@ public sealed class SavedGroupsWindow : Window, IDisposable
     {
         var snapshot = plugin.SortController.LastSnapshot;
         var key      = plugin.SortController.CurrentGroupKey;
+        // Saving writes to `key`; the row highlight and unsaved-changes dot follow the entry that applies.
+        var matchedKey = plugin.SortController.MatchedGroupKey;
 
         // ── Detect unsaved changes for the current group ──────────────────────
         var isCrossWorld       = snapshot?.IsCrossWorld == true;
@@ -64,7 +66,7 @@ public sealed class SavedGroupsWindow : Window, IDisposable
                                  lockedCheck.Locked;
 
         var hasUnsavedChanges = false;
-        if (hasLiveParty && Config.SavedOrders.TryGetValue(key, out var savedEntry))
+        if (hasLiveParty && !string.IsNullOrEmpty(matchedKey) && Config.SavedOrders.TryGetValue(matchedKey, out var savedEntry))
         {
             var liveCids  = snapshot!.Slots.Select(s => s.ContentId).ToList();
             var savedCids = savedEntry.OrderedContentIds;
@@ -152,7 +154,7 @@ public sealed class SavedGroupsWindow : Window, IDisposable
         if (Config.SavedOrders.Count == 0)
         {
             ImGui.TextDisabled("No saved groups yet.");
-            ImGui.TextDisabled("Drag a party-list card while in a party to record one.");
+            ImGui.TextDisabled("Use /psorter save while in a party to record one.");
             DrawCleanupModal(cleanupCandidates);
             DrawDeleteModal();
             return;
@@ -183,7 +185,7 @@ public sealed class SavedGroupsWindow : Window, IDisposable
             foreach (var k in keys)
             {
                 var entry         = Config.SavedOrders[k];
-                var isCurrent     = string.Equals(k, key, StringComparison.Ordinal);
+                var isCurrent     = string.Equals(k, matchedKey, StringComparison.Ordinal);
                 var rowHasUnsaved = isCurrent && hasUnsavedChanges;
 
                 ImGui.TableNextRow();
@@ -228,7 +230,7 @@ public sealed class SavedGroupsWindow : Window, IDisposable
                     focusEditNext = true;
                 }
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(isEditing ? "Currently editing — press Enter or click away to confirm." : "Edit group label");
+                    ImGui.SetTooltip(isEditing ? "Currently editing. Press Enter or click away to confirm." : "Edit group label");
                 if (isEditing) ImGui.EndDisabled();
 
                 // Column 5: Delete button
@@ -275,9 +277,6 @@ public sealed class SavedGroupsWindow : Window, IDisposable
 
     // ────────────────────────────────────────────────────────────────────────
     // Label cell — [Lock] [Label text / edit input] [●/◆ indicator]
-    //
-    // The Edit button has been moved to its own table column so the first
-    // thing the eye sees in a row is the label itself, not controls.
     // ────────────────────────────────────────────────────────────────────────
 
     private void DrawLabelCell(string k, SavedGroup entry, bool isCurrent, bool hasUnsaved)
@@ -294,8 +293,8 @@ public sealed class SavedGroupsWindow : Window, IDisposable
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(entry.Locked
-                ? "Locked — cannot be overwritten by save or auto-save.\nClick to unlock."
-                : "Unlocked — drag or save will update this group.\nClick to lock.");
+                ? "Locked: save and auto-save won't overwrite it.\nClick to unlock."
+                : "Unlocked: drag or save will update this group.\nClick to lock.");
         ImGui.SameLine();
 
         if (editingKey == k)
@@ -311,7 +310,6 @@ public sealed class SavedGroupsWindow : Window, IDisposable
         }
         else
         {
-            // Label text — primary identifier, now first after the lock icon
             if (string.IsNullOrEmpty(entry.Label))
                 ImGui.TextDisabled("(unlabelled)");
             else
@@ -405,7 +403,7 @@ public sealed class SavedGroupsWindow : Window, IDisposable
         if (ImGui.BeginPopup(popupId))
         {
             // ── Member roster ──────────────────────────────────────────────
-            ImGui.TextUnformatted($"Saved order — {names.Count} member(s):");
+            ImGui.TextUnformatted($"Saved order, {names.Count} member(s):");
             ImGui.Separator();
 
             var hasJobIds = entry.OrderedMemberJobIds.Count == names.Count;
@@ -441,9 +439,9 @@ public sealed class SavedGroupsWindow : Window, IDisposable
                 ImGui.SetTooltip(
                     "By names:     restore order when the same members are present.\n" +
                     "Disabled:     never auto-restore this group.\n" +
-                    "By job:       restore order by specific job — e.g. the WHM fills\n" +
-                    "              the WHM slot even if the player has changed.\n" +
-                    "              (requires job IDs recorded at save time)\n" +
+                    "By job:       restore order by job, so a substitute on the same job\n" +
+                    "              takes that slot. More than half of the saved members\n" +
+                    "              must be present, and job IDs must have been saved.\n" +
                     "Names + job:  restore only when the same members are present AND\n" +
                     "              each is still playing the same specific job as when saved.");
 
@@ -530,6 +528,4 @@ public sealed class SavedGroupsWindow : Window, IDisposable
         }
         if (!open) pendingDeleteKey = string.Empty;
     }
-
-    public void Dispose() { }
 }

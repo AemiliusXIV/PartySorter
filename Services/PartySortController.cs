@@ -6,17 +6,15 @@ using System.Text;
 
 namespace PartySorter.Services;
 
-public sealed class PartySortController : IDisposable
+public sealed class PartySortController
 {
     private const double ReapplyCheckIntervalSec = 2.0;
-    private const double PostDispatchCooldownSec = 0.5;
 
     private readonly Configuration config;
     private readonly PartyReorderer reorderer;
     private readonly PartyAddonReader reader;
 
     private DateTime lastReapplyCheckUtc = DateTime.MinValue;
-    private DateTime cooldownUntilUtc    = DateTime.MinValue;
 
     public PartySortController(Configuration config, PartyReorderer reorderer, PartyAddonReader reader)
     {
@@ -25,7 +23,16 @@ public sealed class PartySortController : IDisposable
         this.reader    = reader;
     }
 
+    /// <summary>Key the current party saves under (includes the duty when KeyByInstance is on).</summary>
     public string CurrentGroupKey { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Key of the existing saved entry that applies to the current party: the per-duty
+    /// entry if there is one, otherwise the members-only entry. Empty when none exists.
+    /// UI should use this to answer "is there a saved order for this group?".
+    /// </summary>
+    public string MatchedGroupKey { get; private set; } = string.Empty;
+
     public PartySnapshot? LastSnapshot { get; private set; }
 
     public void Tick()
@@ -34,29 +41,29 @@ public sealed class PartySortController : IDisposable
         {
             LastSnapshot    = null;
             CurrentGroupKey = string.Empty;
+            MatchedGroupKey = string.Empty;
             return;
         }
+
+        if (snapshot.HasUnmatchedSlots && LastSnapshot is not { HasUnmatchedSlots: true })
+            Plugin.Log.Debug("PartySorter: a visible party slot could not be matched; drag, reapply and save are paused until it can.");
 
         LastSnapshot = snapshot;
         var territoryId = (uint)Plugin.ClientState.TerritoryType;
         CurrentGroupKey = ComputeGroupKey(snapshot, territoryId, config.KeyByInstance);
+        MatchedGroupKey = ResolveMatchedKey(snapshot);
 
-        if (!reorderer.CanDispatch)
-        {
-            cooldownUntilUtc = DateTime.UtcNow.AddSeconds(PostDispatchCooldownSec);
-            return;
-        }
-
+        if (!reorderer.CanDispatch) return;
         if (!config.AutoReapplyEnabled) return;
         if (snapshot.IsCrossWorld) return;
+        if (snapshot.HasUnmatchedSlots) return;
         if (snapshot.Slots.Count < 2) return;
 
         var now = DateTime.UtcNow;
-        if (now < cooldownUntilUtc) return;
         if ((now - lastReapplyCheckUtc).TotalSeconds < ReapplyCheckIntervalSec) return;
         lastReapplyCheckUtc = now;
 
-        if (!TryGetSavedGroup(out var saved)) return;
+        if (!TryGetSavedGroup(out var saved) && !TryGetByJobGroup(snapshot, out saved)) return;
 
         // Per-group override — Disabled skips auto-apply entirely.
         if (saved.AutoApply == AutoApplyMode.Disabled) return;
@@ -69,7 +76,7 @@ public sealed class PartySortController : IDisposable
             if (saved.OrderedContentIds.Count != snapshot.Slots.Count) return;
             if (saved.OrderedMemberJobIds.Count != saved.OrderedContentIds.Count)
             {
-                Plugin.Log.Debug("PartySorter: ByJob skipped — no job IDs recorded for this group.");
+                Plugin.Log.Debug("PartySorter: ByJob skipped, no job IDs recorded for this group.");
                 return;
             }
             if (!TryMatchByJob(snapshot, saved, out var jobOrder)) return;
@@ -77,7 +84,7 @@ public sealed class PartySortController : IDisposable
             if (curCids.SequenceEqual(jobOrder)) return;
             reorderer.DispatchMovesToTarget(curCids, jobOrder);
             if (config.NotifyOnReapply)
-                Plugin.ToastGui.ShowNormal($"PartySorter: Order restored — {label}.");
+                Plugin.ToastGui.ShowNormal($"PartySorter: Order restored: {label}.");
             return;
         }
 
@@ -107,7 +114,7 @@ public sealed class PartySortController : IDisposable
         reorderer.DispatchMovesToTarget(currentOrder, saved.OrderedContentIds);
 
         if (config.NotifyOnReapply)
-            Plugin.ToastGui.ShowNormal($"PartySorter: Order restored — {label}.");
+            Plugin.ToastGui.ShowNormal($"PartySorter: Order restored: {label}.");
     }
 
     public void HandleDrop(int sourceSlot, int targetSlot)
@@ -115,9 +122,9 @@ public sealed class PartySortController : IDisposable
         var snapshot = LastSnapshot;
         if (snapshot is null) return;
         if (snapshot.IsCrossWorld) return;
+        if (snapshot.HasUnmatchedSlots) return;
         if (sourceSlot == targetSlot) return;
         if (sourceSlot < 0 || targetSlot < 0) return;
-        if (sourceSlot >= snapshot.Slots.Count || targetSlot >= snapshot.Slots.Count) return;
 
         if (sourceSlot == 0 || targetSlot == 0)
         {
@@ -125,8 +132,18 @@ public sealed class PartySortController : IDisposable
             return;
         }
 
-        var src = snapshot.Slots[sourceSlot];
-        var dst = snapshot.Slots[targetSlot];
+        // The payload carries the addon slot index, so look the members up by it rather
+        // than assuming it is also their position in Slots.
+        int srcIdx = -1, dstIdx = -1;
+        for (var i = 0; i < snapshot.Slots.Count; i++)
+        {
+            if (snapshot.Slots[i].SlotIndex == sourceSlot) srcIdx = i;
+            if (snapshot.Slots[i].SlotIndex == targetSlot) dstIdx = i;
+        }
+        if (srcIdx < 0 || dstIdx < 0) return;
+
+        var src = snapshot.Slots[srcIdx];
+        var dst = snapshot.Slots[dstIdx];
         if (src.IsLocalPlayer || dst.IsLocalPlayer)
         {
             Plugin.ToastGui.ShowError("PartySorter: Cannot move yourself.");
@@ -140,21 +157,21 @@ public sealed class PartySortController : IDisposable
 
         if (config.DropBehavior == DropBehavior.Shift)
         {
-            var item     = desiredCids[sourceSlot];
-            var itemName = desiredNames[sourceSlot];
-            var itemJob  = desiredJobs[sourceSlot];
-            desiredCids.RemoveAt(sourceSlot);
-            desiredNames.RemoveAt(sourceSlot);
-            desiredJobs.RemoveAt(sourceSlot);
-            desiredCids.Insert(targetSlot, item);
-            desiredNames.Insert(targetSlot, itemName);
-            desiredJobs.Insert(targetSlot, itemJob);
+            var item     = desiredCids[srcIdx];
+            var itemName = desiredNames[srcIdx];
+            var itemJob  = desiredJobs[srcIdx];
+            desiredCids.RemoveAt(srcIdx);
+            desiredNames.RemoveAt(srcIdx);
+            desiredJobs.RemoveAt(srcIdx);
+            desiredCids.Insert(dstIdx, item);
+            desiredNames.Insert(dstIdx, itemName);
+            desiredJobs.Insert(dstIdx, itemJob);
         }
         else // Swap (default)
         {
-            (desiredCids[sourceSlot],  desiredCids[targetSlot])  = (desiredCids[targetSlot],  desiredCids[sourceSlot]);
-            (desiredNames[sourceSlot], desiredNames[targetSlot]) = (desiredNames[targetSlot], desiredNames[sourceSlot]);
-            (desiredJobs[sourceSlot],  desiredJobs[targetSlot])  = (desiredJobs[targetSlot],  desiredJobs[sourceSlot]);
+            (desiredCids[srcIdx],  desiredCids[dstIdx])  = (desiredCids[dstIdx],  desiredCids[srcIdx]);
+            (desiredNames[srcIdx], desiredNames[dstIdx]) = (desiredNames[dstIdx], desiredNames[srcIdx]);
+            (desiredJobs[srcIdx],  desiredJobs[dstIdx])  = (desiredJobs[dstIdx],  desiredJobs[srcIdx]);
         }
 
         reorderer.DispatchMovesToTarget(currentCids, desiredCids);
@@ -193,9 +210,15 @@ public sealed class PartySortController : IDisposable
             return false;
         }
 
+        if (snapshot.HasUnmatchedSlots)
+        {
+            message = "Couldn't read every party member's name yet. Try again in a moment.";
+            return false;
+        }
+
         if (config.SavedOrders.TryGetValue(CurrentGroupKey, out var check) && check.Locked)
         {
-            message = "This group is locked — unlock it to save a new order.";
+            message = "This group is locked. Unlock it to save a new order.";
             return false;
         }
 
@@ -249,6 +272,7 @@ public sealed class PartySortController : IDisposable
         var snapshot = LastSnapshot;
         if (snapshot is null || string.IsNullOrEmpty(CurrentGroupKey)) return;
         if (snapshot.IsCrossWorld) return; // ChangeOrder has no effect in cross-world parties
+        if (snapshot.HasUnmatchedSlots) return;
         if (!TryGetSavedGroup(out var saved)) return;
         if (saved.OrderedContentIds.Count != snapshot.Slots.Count) return;
 
@@ -314,6 +338,10 @@ public sealed class PartySortController : IDisposable
             usedIndices.Add(idx);
         }
 
+        // Slot 1 is always you and ChangeOrder never moves it. If you changed jobs and someone
+        // else took your saved job, the match puts them first and the swaps would only half apply.
+        if (targetOrder.Count == 0 || targetOrder[0] != snapshot.Slots[0].ContentId) return false;
+
         return targetOrder.Count == saved.OrderedContentIds.Count;
     }
 
@@ -322,27 +350,61 @@ public sealed class PartySortController : IDisposable
     // ────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Looks up the saved group for the current group key. When KeyByInstance is
-    /// enabled but no territory-specific save exists, falls back to the base
-    /// (members-only) key so existing saves are not orphaned after enabling the setting.
+    /// Per-duty key first; when KeyByInstance is on and there is no per-duty save, the
+    /// members-only key, so saves made before the setting was enabled keep working.
     /// </summary>
+    private string ResolveMatchedKey(PartySnapshot snapshot)
+    {
+        if (config.SavedOrders.ContainsKey(CurrentGroupKey)) return CurrentGroupKey;
+        if (config.KeyByInstance)
+        {
+            var baseKey = ComputeGroupKey(snapshot);
+            if (config.SavedOrders.ContainsKey(baseKey)) return baseKey;
+        }
+        return string.Empty;
+    }
+
     private bool TryGetSavedGroup(out SavedGroup saved)
     {
-        if (config.SavedOrders.TryGetValue(CurrentGroupKey, out var s))
+        if (!string.IsNullOrEmpty(MatchedGroupKey) &&
+            config.SavedOrders.TryGetValue(MatchedGroupKey, out var s))
         { saved = s; return true; }
-
-        // Fallback: if keying by instance but no territory-specific save is found,
-        // try the base (members-only) key so saves from before the setting was enabled
-        // remain usable without having to re-save every group.
-        if (config.KeyByInstance && LastSnapshot != null)
-        {
-            var baseKey = ComputeGroupKey(LastSnapshot);
-            if (config.SavedOrders.TryGetValue(baseKey, out s))
-            { saved = s; return true; }
-        }
 
         saved = null!;
         return false;
+    }
+
+    /// <summary>
+    /// Substitute lookup for "By job" groups, used when no saved group has exactly these
+    /// members. A group qualifies only if more than half of its saved members are still in
+    /// the party, so an unrelated party that happens to share the job lineup is left alone.
+    /// Among qualifying groups the one with the most members in common wins, then the most
+    /// recently used.
+    /// </summary>
+    private bool TryGetByJobGroup(PartySnapshot snapshot, out SavedGroup saved)
+    {
+        var present = new HashSet<ulong>(snapshot.Slots.Select(s => s.ContentId));
+        SavedGroup? best = null;
+        var bestOverlap = 0;
+
+        foreach (var group in config.SavedOrders.Values)
+        {
+            if (group.AutoApply != AutoApplyMode.ByJob) continue;
+            if (group.OrderedContentIds.Count != snapshot.Slots.Count) continue;
+            if (group.OrderedMemberJobIds.Count != group.OrderedContentIds.Count) continue;
+
+            var overlap = group.OrderedContentIds.Count(present.Contains);
+            if (overlap * 2 <= group.OrderedContentIds.Count) continue;
+            if (best != null && (overlap < bestOverlap ||
+                (overlap == bestOverlap && group.LastUsedUtc <= best.LastUsedUtc))) continue;
+            if (!TryMatchByJob(snapshot, group, out _)) continue;
+
+            best = group;
+            bestOverlap = overlap;
+        }
+
+        saved = best!;
+        return best != null;
     }
 
     internal static string ComputeGroupKey(PartySnapshot snapshot, uint territoryId = 0, bool includeTerritory = false)
@@ -381,6 +443,4 @@ public sealed class PartySortController : IDisposable
             return JobRoles.GetRole(j) == JobRoles.Role.Unknown ? 0u : j;
         }).ToList();
     }
-
-    public void Dispose() { }
 }

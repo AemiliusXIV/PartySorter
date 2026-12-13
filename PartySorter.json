@@ -3,7 +3,7 @@
   "Name": "Party Sorter",
   "InternalName": "PartySorter",
   "Punchline": "Drag party members to reorder your party list.",
-  "Description": "Hold Ctrl (configurable) and drag a party member onto another to reorder. Saves each group's preferred order and automatically restores it when the same members meet again, ideal for statics that want a consistent layout every pull. Supports per-group auto-apply modes, locking saved orders against accidental overwrites, and per-duty separate orders. Commands: /psorter (open settings), /psorter save (save current order to chat).",
+  "Description": "Hold Ctrl (configurable) and drag a party member onto another to reorder. Saves each group's preferred order and automatically restores it when the same members meet again. Supports per-group auto-apply modes, locking saved orders against accidental overwrites, and per-duty separate orders. Commands: /psorter (open Party Sorter), /psorter save (save the current order).",
   "ApplicableVersion": "any",
   "Tags": [
     "party",
@@ -22,5 +22,5 @@
   "CanUnloadAsync": true,
   "LoadPriority": 0,
   "AcceptsFeedback": true,
-  "Changelog": "Maintenance release; no player-facing changes."
+  "Changelog": "Dragging no longer moves the wrong member when a party name can't be read; the plugin waits until it can. \"By job\" groups now apply when a substitute joins on the same job, as long as most of the saved members are there. With separate orders per duty turned on, your existing saves now show as found in the window and the duty-enter toast. Hints now point to /psorter save, since dragging doesn't create a save."
 }

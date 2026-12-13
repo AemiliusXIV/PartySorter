@@ -1,12 +1,12 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using Dalamud.Game.Command;
 using Dalamud.Game.ClientState.Conditions;
-using Dalamud.Interface.Textures;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using System.Text;
 using Lumina.Excel.Sheets;
 using PartySorter.Services;
 using PartySorter.Windows;
@@ -86,11 +86,6 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(ConfigCommand);
 
         WindowSystem.RemoveAllWindows();
-
-        DragController.Dispose();
-        SortController.Dispose();
-        Reorderer.Dispose();
-        AddonReader.Dispose();
     }
 
     private void OnTerritoryChanged(uint territory)
@@ -103,7 +98,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (!Config.Enabled) return;
 
-        var key      = SortController.CurrentGroupKey;
+        var key      = SortController.MatchedGroupKey;
         var hasSaved = !string.IsNullOrEmpty(key) && Config.SavedOrders.ContainsKey(key);
 
         // Smart open: only open when there is NO saved order for the current group,
@@ -128,7 +123,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             else
             {
-                ToastGui.ShowNormal($"PartySorter: No saved order — hold {Config.Modifier} to drag and set one.");
+                ToastGui.ShowNormal("PartySorter: No saved order for this group. Use /psorter save to save one.");
             }
         }
     }
@@ -173,31 +168,15 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     // ── Job icon lookup ──────────────────────────────────────────────────────
-    private static readonly Dictionary<uint, uint> JobIconCache = new();
 
-    /// <summary>
-    /// Returns the game icon ID for a ClassJob RowId, or 0 if unknown.
-    /// Results are cached so repeated calls during Draw() are cheap.
-    /// </summary>
+    /// <summary>Returns the game icon ID for a ClassJob RowId, or 0 if unknown or DoH/DoL.</summary>
     internal static uint GetJobIconId(uint jobId)
     {
         if (jobId == 0) return 0;
-        if (JobIconCache.TryGetValue(jobId, out var cached)) return cached;
-
-        // DoH/DoL jobs have no meaningful combat icon — return 0 so the caller
-        // falls back to the [?] role-text badge instead of showing a crafter icon.
-        if (JobRoles.GetRole(jobId) == JobRoles.Role.Unknown)
-        {
-            JobIconCache[jobId] = 0;
-            return 0;
-        }
-
-        // Job icons are at 62100 + ClassJob.RowId. The 62000 + JobIndex formula
-        // is wrong — JobIndex is the combat-order index (PLD=1, MNK=2, …) which
-        // maps each job back to its base class icon (GLA, PGL, MRD, …).
-        var iconId = 62100u + jobId;
-        JobIconCache[jobId] = iconId;
-        return iconId;
+        // DoH/DoL: return 0 so callers fall back to the [?] role badge.
+        if (JobRoles.GetRole(jobId) == JobRoles.Role.Unknown) return 0;
+        // Icons live at 62100 + RowId. The 62000 + JobIndex formula maps to base-class icons.
+        return 62100u + jobId;
     }
 
     /// <summary>
@@ -298,22 +277,17 @@ public sealed class Plugin : IDalamudPlugin
     {
         try
         {
-            var sb = new System.Text.StringBuilder();
+            var sb = new StringBuilder();
             sb.AppendLine("=== PartySorter diagnostic ===");
             sb.AppendLine($"Plugin enabled: {Config.Enabled}");
             sb.AppendLine($"Modifier configured: {Config.Modifier}");
-            sb.AppendLine($"BoundByDuty: {Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty]}");
+            sb.AppendLine($"BoundByDuty: {Condition[ConditionFlag.BoundByDuty]}");
             sb.AppendLine($"PlayerState.IsLoaded: {PlayerState.IsLoaded}");
             sb.AppendLine($"PlayerState.CharacterName: \"{PlayerState.CharacterName}\"");
             sb.AppendLine($"IPartyList.Length: {PartyList.Length}");
 
-            var ipNames = new System.Collections.Generic.List<string>();
-            foreach (var pm in PartyList)
-            {
-                if (pm == null) continue;
-                ipNames.Add($"\"{pm.Name.TextValue}\" (cid={(ulong)pm.ContentId})");
-            }
-            sb.AppendLine($"IPartyList members: [{string.Join(", ", ipNames)}]");
+            var members = PartyAddonReader.BuildMemberMap();
+            sb.AppendLine($"IPartyList members: [{string.Join(", ", members.Select(m => $"\"{m.Key}\" (cid={m.Value.cid})"))}]");
 
             var pl = GameGui.GetAddonByName("_PartyList");
             sb.AppendLine($"_PartyList addon: IsNull={pl.IsNull}, IsVisible={(pl.IsNull ? "N/A" : pl.IsVisible.ToString())}");
@@ -324,16 +298,16 @@ public sealed class Plugin : IDalamudPlugin
             var snap = SortController.LastSnapshot;
             if (snap != null)
             {
-                sb.AppendLine($"LastSnapshot: addon={snap.AddonName}, isCrossWorld={snap.IsCrossWorld}, slots={snap.Slots.Count}");
+                sb.AppendLine($"LastSnapshot: addon={snap.AddonName}, isCrossWorld={snap.IsCrossWorld}, slots={snap.Slots.Count}, hasUnmatched={snap.HasUnmatchedSlots}");
                 foreach (var s in snap.Slots)
                     sb.AppendLine($"  slot {s.SlotIndex}: \"{s.Name}\" cid={s.ContentId} isLocal={s.IsLocalPlayer}");
             }
             else
             {
-                sb.AppendLine("LastSnapshot: (null — TrySnapshot did not yield a snapshot last tick)");
+                sb.AppendLine("LastSnapshot: (null, TrySnapshot did not yield a snapshot last tick)");
             }
 
-            sb.AppendLine($"CurrentGroupKey: \"{SortController.CurrentGroupKey}\"");
+            sb.AppendLine($"CurrentGroupKey: \"{SortController.CurrentGroupKey}\", MatchedGroupKey: \"{SortController.MatchedGroupKey}\"");
 
             // Per-slot probe of the addon — shows exactly what TryReadAddon sees
             sb.AppendLine();

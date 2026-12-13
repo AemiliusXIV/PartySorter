@@ -27,9 +27,16 @@ public sealed class PartySnapshot
     public required IReadOnlyList<PartySlotInfo> Slots { get; init; }
     public required ulong LocalPlayerContentId { get; init; }
     public required string LocalPlayerName { get; init; }
+
+    /// <summary>
+    /// True when a visible party-list slot could not be matched to a party member.
+    /// Slots then has a gap, so its list positions no longer line up with the party
+    /// order ChangeOrder works in; drag, reapply and save must all stand down.
+    /// </summary>
+    public required bool HasUnmatchedSlots { get; init; }
 }
 
-public sealed class PartyAddonReader : IDisposable
+public sealed class PartyAddonReader
 {
     private const string PartyListAddon = "_PartyList";
     private const string CrossWorldAddon = "_CrossWorldPartyList";
@@ -50,13 +57,7 @@ public sealed class PartyAddonReader : IDisposable
         if (partyList.Length < 1)
             return false;
 
-        var members = new Dictionary<string, (ulong cid, string world)>(StringComparer.Ordinal);
-        foreach (var pm in partyList)
-        {
-            if (pm == null) continue;
-            var worldName = pm.World.ValueNullable?.Name.ToString() ?? string.Empty;
-            members[pm.Name.TextValue] = ((ulong)pm.ContentId, worldName);
-        }
+        var members = BuildMemberMap();
 
         if (TryReadAddon(PartyListAddon, members, localName, localCid, isCrossWorld: false, out var standard))
         {
@@ -106,25 +107,7 @@ public sealed class PartyAddonReader : IDisposable
             if (!node->IsVisible())
                 continue;
 
-            // Name — try typed AddonPartyList first (proven to work in duties / overworld
-            // trust parties where the abbreviated-name display lives in this node), then
-            // fall back to the raw component name search.
-            string name = string.Empty;
-            if (typedAddon != null)
-            {
-                var nameNode = typedAddon->PartyMembers[i].Name;
-                if (nameNode != null)
-                {
-                    try
-                    {
-                        name = nameNode->NodeText.ExtractText().Trim();
-                    }
-                    catch { /* fall through */ }
-                }
-            }
-            if (string.IsNullOrEmpty(name))
-                name = TryReadSlotName(addon, i);
-
+            var name = ReadSlotName(addon, typedAddon, i);
             if (string.IsNullOrEmpty(name))
             {
                 unmatched.Add($"slot {i}: (empty)");
@@ -137,12 +120,7 @@ public sealed class PartyAddonReader : IDisposable
                 continue;
             }
 
-            // The party-member component's *local* bounding box reserves space for elements
-            // that may not currently be drawn (MP bar, buff icons, cast bar, etc.). To get
-            // the outline to track the *actually visible* card regardless of HUD config,
-            // resolution, or scale, we walk the component's visible children and compute
-            // the union of their screen-space rectangles.
-            var (screenPos, screenSize) = GetVisibleCardBounds(node, addon);
+            var (screenPos, screenSize) = GetSlotScreenRect(node, addon);
 
             slots.Add(new PartySlotInfo
             {
@@ -183,8 +161,45 @@ public sealed class PartyAddonReader : IDisposable
             Slots = slots,
             LocalPlayerContentId = localCid,
             LocalPlayerName = localName,
+            HasUnmatchedSlots = unmatched.Count > 0,
         };
         return true;
+    }
+
+    /// <summary>IPartyList name to (ContentId, world). Keys match IPartyList.Name.TextValue.</summary>
+    internal static Dictionary<string, (ulong cid, string world)> BuildMemberMap()
+    {
+        var members = new Dictionary<string, (ulong cid, string world)>(StringComparer.Ordinal);
+        foreach (var pm in Plugin.PartyList)
+        {
+            if (pm == null) continue;
+            var worldName = pm.World.ValueNullable?.Name.ToString() ?? string.Empty;
+            members[pm.Name.TextValue] = ((ulong)pm.ContentId, worldName);
+        }
+        return members;
+    }
+
+    /// <summary>
+    /// Reads a slot's display name. The typed AddonPartyList node comes first because it holds
+    /// the abbreviated-name display used in duties and trust parties; the raw component search
+    /// is the fallback (and the only option for the cross-world addon, where typedAddon is null).
+    /// </summary>
+    private static unsafe string ReadSlotName(AtkUnitBase* addon, AddonPartyList* typedAddon, int slotIndex)
+    {
+        if (typedAddon != null)
+        {
+            var nameNode = typedAddon->PartyMembers[slotIndex].Name;
+            if (nameNode != null)
+            {
+                try
+                {
+                    var typed = nameNode->NodeText.ExtractText().Trim();
+                    if (!string.IsNullOrEmpty(typed)) return typed;
+                }
+                catch { /* ExtractText can throw on malformed node data */ }
+            }
+        }
+        return TryReadSlotName(addon, slotIndex) ?? string.Empty;
     }
 
     /// <summary>
@@ -277,7 +292,7 @@ public sealed class PartyAddonReader : IDisposable
         return true;
     }
 
-    private static unsafe string TryReadSlotName(AtkUnitBase* addon, int slotIndex)
+    private static unsafe string? TryReadSlotName(AtkUnitBase* addon, int slotIndex)
     {
         var memberNode = addon->GetNodeById((uint)(10 + slotIndex));
         if (memberNode == null || !memberNode->IsVisible() || (int)memberNode->Type < 1000)
@@ -304,7 +319,8 @@ public sealed class PartyAddonReader : IDisposable
         }
         catch
         {
-            return textNode->NodeText.ToString();
+            // ExtractText failed; returning null lets the caller fall through to other strategies.
+            return null;
         }
     }
 
@@ -326,7 +342,7 @@ public sealed class PartyAddonReader : IDisposable
     ///     are nested where, no phantom-visible placeholder pollution, and no
     ///     breakage when other plugins reshape the slot's internals.
     /// </summary>
-    private static unsafe (Vector2 pos, Vector2 size) GetVisibleCardBounds(
+    private static unsafe (Vector2 pos, Vector2 size) GetSlotScreenRect(
         AtkResNode* slotNode,
         AtkUnitBase* addon)
     {
@@ -351,15 +367,7 @@ public sealed class PartyAddonReader : IDisposable
         if (pState.IsLoaded)
             sb.AppendLine($"PlayerState.CharacterName: \"{pState.CharacterName}\"");
 
-        // Build the same dictionary TryReadAddon uses
-        var partyList = Plugin.PartyList;
-        var members = new Dictionary<string, (ulong cid, string world)>(StringComparer.Ordinal);
-        foreach (var pm in partyList)
-        {
-            if (pm == null) continue;
-            var worldName = pm.World.ValueNullable?.Name.ToString() ?? string.Empty;
-            members[pm.Name.TextValue] = ((ulong)pm.ContentId, worldName);
-        }
+        var members = BuildMemberMap();
         sb.AppendLine($"IPartyList keys: [{string.Join(", ", members.Keys.Select(k => $"\"{k}\""))}]");
 
         var addonWrap = Plugin.GameGui.GetAddonByName(PartyListAddon);
@@ -377,49 +385,10 @@ public sealed class PartyAddonReader : IDisposable
         var addon = (AtkUnitBase*)addonWrap.Address;
         sb.AppendLine($"_PartyList ptr: 0x{(ulong)addon:X}, RootNode: {(addon->RootNode == null ? "null" : "ok")}");
 
-        // --- Approach 1: typed AddonPartyList struct (more reliable) ---
+        // Same per-slot steps as TryReadAddon, in the same order.
         sb.AppendLine();
-        sb.AppendLine("--- AddonPartyList typed probe ---");
-        try
-        {
-            var typedAddon = (AddonPartyList*)addon;
-            for (var i = 0; i < MaxSlots; i++)
-            {
-                var member = typedAddon->PartyMembers[i];
-                var compNode = member.PartyMemberComponent;
-                var nameNode = member.Name;
-
-                if (compNode == null && nameNode == null)
-                {
-                    sb.AppendLine($"  [{i}] both null");
-                    continue;
-                }
-
-                var visible = compNode != null && ((AtkResNode*)compNode)->IsVisible();
-                var nameText = "(null)";
-                if (nameNode != null)
-                {
-                    try
-                    {
-                        nameText = $"\"{nameNode->NodeText.ExtractText()}\"";
-                    }
-                    catch { nameText = $"\"{nameNode->NodeText}\" (raw)"; }
-                }
-
-                var matched = nameText.Length > 2
-                    ? TryMatchMember(nameText.Trim('"'), members, out _, out _) ? "MATCH" : "no match"
-                    : "n/a";
-                sb.AppendLine($"  [{i}] comp={(compNode == null ? "null" : "ok")} visible={visible} name={nameText} {matched}");
-            }
-        }
-        catch (Exception ex)
-        {
-            sb.AppendLine($"  typed probe threw: {ex.Message}");
-        }
-
-        // --- Approach 2: raw node ID 10..17 (current production path) ---
-        sb.AppendLine();
-        sb.AppendLine("--- Raw node ID 10..17 probe (current) ---");
+        sb.AppendLine("--- Slot probe (node 10..17) ---");
+        var typedAddon = (AddonPartyList*)addon;
         for (var i = 0; i < MaxSlots; i++)
         {
             var node = addon->GetNodeById((uint)(10 + i));
@@ -429,16 +398,11 @@ public sealed class PartyAddonReader : IDisposable
                 continue;
             }
             var visible = node->IsVisible();
-            var type = (int)node->Type;
-            var name = TryReadSlotName(addon, i);
+            var name = ReadSlotName(addon, typedAddon, i);
             var matched = !string.IsNullOrEmpty(name) && TryMatchMember(name, members, out _, out _) ? "MATCH" : "no match";
-            sb.AppendLine($"  [{i}] node ok type={type} visible={visible} name=\"{name}\" {matched}");
+            sb.AppendLine($"  [{i}] visible={visible} name=\"{name}\" {matched}");
         }
 
         return sb.ToString();
-    }
-
-    public void Dispose()
-    {
     }
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
 
 namespace PartySorter.Services;
@@ -22,20 +21,10 @@ namespace PartySorter.Services;
 /// whether the game should broadcast the new order to the server immediately; passing true
 /// matches the behaviour of /partysort.
 ///
-/// --- How to revert if ChangeOrder breaks after a patch ---
-///
-/// If SE changes the InfoProxyPartyMember struct layout and ChangeOrder offsets break,
-/// the original /partysort text-command path can be restored from git history:
-/// 1. Retrieve Automation/ChatSender.cs from the "Initial public release" commit.
-/// 2. In Plugin.cs: add the ChatSender service back and replace <c>new PartyReorderer()</c>
-///    with <c>new ChatSender()</c>.
-/// 3. In PartySortController.cs: swap the <c>reorderer.DispatchMovesToTarget</c> calls
-///    back to the enqueue + chat.Tick() pattern that was in place before 7.5.
-///
-/// The /partysort fallback adds ~40x latency per swap but is structurally simpler and will
-/// work for as long as the text command itself exists.
+/// If ChangeOrder breaks after a patch, the original /partysort text-command path
+/// (ChatSender.cs + enqueue pattern) can be restored from the "Initial public release" commit.
 /// </summary>
-public sealed class PartyReorderer : IDisposable
+public sealed class PartyReorderer
 {
     private const double PostDispatchCooldownSec = 0.5;
 
@@ -64,13 +53,10 @@ public sealed class PartyReorderer : IDisposable
                 if (infoProxy == null) return;
 
                 foreach (var (a, b) in moves)
-                {
-                    if (a == 0 || b == 0) continue;
                     infoProxy->ChangeOrder(a, b, true);
-                }
             }
 
-            Plugin.Log.Information("PartySorter: performed {0} native reorder(s) (auto-reapply).", moves.Count);
+            Plugin.Log.Information("PartySorter: performed {0} native reorder(s).", moves.Count);
             cooldownUntilUtc = DateTime.UtcNow.AddSeconds(PostDispatchCooldownSec);
         }
         catch (Exception ex)
@@ -99,9 +85,5 @@ public sealed class PartyReorderer : IDisposable
         }
 
         return moves;
-    }
-
-    public void Dispose()
-    {
     }
 }

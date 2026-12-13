@@ -65,9 +65,10 @@ public enum AutoApplyMode
     Disabled = 1,
 
     /// <summary>
-    /// Restore order by matching specific job — a WHM substitute fills the WHM
-    /// position, a DRK substitute fills the DRK position, etc.
-    /// Requires job IDs to have been recorded at save time.
+    /// Restore order by matching specific job: a WHM substitute fills the WHM
+    /// position, a DRK substitute fills the DRK position, etc. Applies only while
+    /// more than half of the saved members are present, so an unrelated party with
+    /// the same job lineup is not reordered. Requires job IDs recorded at save time.
     /// </summary>
     ByJob = 2,
 
@@ -133,7 +134,7 @@ public class Configuration : IPluginConfiguration
 
     // --- Instance enter ---
     /// <summary>
-    /// When true, opens the PartySorter config window automatically on duty enter.
+    /// When true, opens the PartySorter main window automatically on duty enter.
     /// Useful for quickly checking or adjusting the saved group before pulls.
     /// </summary>
     public bool OpenConfigOnInstanceEnter { get; set; } = false;
